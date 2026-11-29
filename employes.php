@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <link rel="stylesheet" type="text/css" href="style.css">
-        <title>Démo BDD - Employés</title>
+        <title>savoirFaire - Employés</title>
     </head>
     <body>
       <p>Les employés et leurs compétences</p>

@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <link rel="stylesheet" type="text/css" href="style.css">
-        <title>Démo BDD - Compétences</title>
+        <title>savoirFaire - Compétences</title>
     </head>
     <body>
       <p>Toutes les compétences<br></p>
