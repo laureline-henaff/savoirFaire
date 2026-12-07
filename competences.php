@@ -1,12 +1,16 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr">
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" type="text/css" href="style.css">
-        <title>savoirFaire - Compétences</title>
-    </head>
-    <body>
-      <p>Toutes les compétences<br></p>
+<?php
+  include_once("fonctions.php");
+  afficherEntete("Compétences", "competences");
+?>
+      <div class="page-header">
+        <div>
+          <span class="eyebrow">Référentiel</span>
+          <h1 class="page-title">Toutes les compétences</h1>
+          <p class="page-subtitle">Les savoir-faire présents dans l'entreprise.</p>
+        </div>
+      </div>
+
+      <div class="card">
       <?php
         // connexion
         include_once("utils.php");
@@ -20,13 +24,15 @@
           $competences = query($connexion, $sql);
 
           // Afficher le résultat
-            if($competences){
-              include_once("fonctions.php");
-              afficherCompetences($competences);
-            }
+          if($competences){
+            afficherCompetences($competences);
+          }
+          else{
+            afficherVide("Aucune compétence", "La table des compétences est vide pour le moment.");
+          }
           // Déconnexion
           disconnect($connexion);
         }
       ?>
-      <a href="index.php"><br> Accueil</a>
-    </body>
+      </div>
+<?php afficherPied(); ?>

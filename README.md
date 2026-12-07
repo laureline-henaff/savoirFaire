@@ -5,8 +5,8 @@ Petite application web en PHP / MySQL qui permet de consulter la liste des emplo
 
 ## Fonctionnalités
 
-- **Accueil** (`index.php`) : menu vers les pages Employés et Compétences.
-- **Employés** (`employes.php`) : tableau de tous les employés (matricule, nom, prénom), avec un bouton « Compétences » par ligne.
+- **Accueil** (`index.php`) : deux cartes qui mènent aux pages Employés et Compétences.
+- **Employés** (`employes.php`) : tableau de tous les employés (initiales, prénom et nom, matricule), avec un bouton « Compétences » par ligne.
 - **Compétences d'un employé** (`employe.php`) : affiche les compétences de l'employé choisi (son matricule est envoyé en `POST` depuis la page Employés).
 - **Compétences** (`competences.php`) : tableau de toutes les compétences (code, nom).
 
@@ -19,9 +19,9 @@ Petite application web en PHP / MySQL qui permet de consulter la liste des emplo
 | `employe.php` | Compétences d'un employé |
 | `competences.php` | Liste des compétences |
 | `utils.php` | Accès à la base : `connect()`, `disconnect()`, `query()` (PDO) |
-| `fonctions.php` | Affichage des tableaux HTML : `afficherEmployes()`, `afficherEmploye()`, `afficherCompetences()` |
-| `style.css` | Mise en forme (tableaux, police) |
-| `SimpleHandmade.otf` / `.ttf` | Police utilisée par l'interface |
+| `fonctions.php` | Affichage : haut et bas de page communs (`afficherEntete()`, `afficherPied()`), tableaux et listes (`afficherEmployes()`, `afficherEmploye()`, `afficherCompetences()`), message de liste vide. Les valeurs venant de la base sont échappées avec `htmlspecialchars` |
+| `style.css` | Mise en forme : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
+| `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
 
 ## Base de données
 

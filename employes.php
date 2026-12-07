@@ -1,12 +1,16 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr">
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" type="text/css" href="style.css">
-        <title>savoirFaire - Employés</title>
-    </head>
-    <body>
-      <p>Les employés et leurs compétences</p>
+<?php
+  include_once("fonctions.php");
+  afficherEntete("Employés", "employes");
+?>
+      <div class="page-header">
+        <div>
+          <span class="eyebrow">Annuaire</span>
+          <h1 class="page-title">Les employés</h1>
+          <p class="page-subtitle">Choisissez un employé pour voir ses compétences.</p>
+        </div>
+      </div>
+
+      <div class="card">
       <?php
         // connexion
         include_once("utils.php");
@@ -21,12 +25,14 @@
 
           // Afficher le résultat
           if($employes){
-            include_once("fonctions.php");
             afficherEmployes($employes);
+          }
+          else{
+            afficherVide("Aucun employé", "La table des employés est vide pour le moment.");
           }
         }
         // Déconnexion
         disconnect($connexion);
       ?>
-      <a href="index.php"><br> Accueil</a>
-    </body>
+      </div>
+<?php afficherPied(); ?>
