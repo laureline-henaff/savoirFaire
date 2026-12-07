@@ -95,7 +95,7 @@ function afficherEmployes($employes){
     echo '<td class="actions">';
     echo '<form action="employe.php" method="post">';
     echo '<input type="hidden" name="matricule" value="'.e($e['matricule']).'">';
-    echo '<button type="submit" class="btn btn-soft btn-sm">Compétences '.icone('fleche').'</button>';
+    echo '<button type="submit" class="btn btn-soft btn-sm" aria-label="Compétences"><span class="btn-label">Compétences</span> '.icone('fleche').'</button>';
     echo '</form>';
     echo '</td>';
     echo '</tr>';
