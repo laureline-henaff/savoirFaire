@@ -1,16 +1,15 @@
 <?php
+  include_once(__DIR__."/config.php");
+
   // Connexion en PDO
   function connect(){
-    // Données de connexion
-    $identifiant = "root";
-    $password = "root";
-    $serveur = "localhost";
-    $bdd = "coursphp";
+    // Données de connexion (voir config.php)
+    $config = configBdd();
 
     // Connexion
     $connexion = null;
     try{
-      $connexion = new PDO("mysql:host=".$serveur.";dbname=".$bdd, $identifiant, $password);
+      $connexion = new PDO("mysql:host=".$config['serveur'].";port=".$config['port'].";dbname=".$config['bdd'], $config['identifiant'], $config['password']);
       $connexion->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     }
     catch(PDOException $e){

@@ -1,0 +1,238 @@
+# Bot de gestion des migrations de savoirFaire (PHP + MySQL).
+#
+# Sur chaque pull request et à chaque push sur main, il :
+#   1. vérifie la syntaxe PHP et les fichiers de migrations/ (php migrate.php lint) ;
+#   2. refuse qu'une migration déjà présente sur la branche cible soit modifiée,
+#      renommée ou supprimée (elles sont peut-être déjà appliquées en production) ;
+#   3. applique toutes les migrations sur une base MySQL vide, puis vérifie qu'un
+#      second passage ne fait rien ;
+#   4. (pull request) part des migrations de la branche cible, applique les
+#      nouvelles, et vérifie que le schéma obtenu est identique à celui d'une
+#      installation neuve ;
+#   5. charge des données de test et vérifie que chaque page de l'application
+#      fonctionne avec le schéma migré ;
+#   6. publie un rapport dans la pull request (un seul commentaire, mis à jour à
+#      chaque passage) et dans le résumé de l'exécution.
+name: Bot migrations
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: migrations-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrations:
+    name: Vérifier les migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: root
+      BASE_NEUVE: bot_installation_neuve
+      BASE_MAJ: bot_mise_a_jour
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Installer PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql, mbstring
+          coverage: none
+
+      - name: Syntaxe PHP
+        id: syntaxe
+        run: |
+          erreurs=0
+          while IFS= read -r -d '' fichier; do
+            resultat="$(php -l "$fichier" 2>&1)" || { echo "$resultat"; erreurs=1; }
+          done < <(find . -name '*.php' -not -path './.git/*' -print0)
+          exit "$erreurs"
+
+      - name: Contrôle des fichiers de migration
+        id: lint
+        run: php migrate.php lint
+
+      - name: Migrations ajoutées ou modifiées par la pull request
+        id: analyse
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="$(git merge-base "origin/${BASE_REF}" HEAD)"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+
+          # Fichiers déjà présents sur la branche cible et touchés par la PR.
+          touchees="$(git diff --name-status --no-renames --diff-filter=MD "$base" HEAD -- migrations/ || true)"
+          nouvelles="$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD -- 'migrations/*.sql' | xargs -r -n1 basename || true)"
+
+          {
+            echo "nouvelles<<FIN"; echo "$nouvelles"; echo "FIN"
+            echo "touchees<<FIN"; echo "$touchees"; echo "FIN"
+          } >> "$GITHUB_OUTPUT"
+
+          # Une nouvelle migration plus ancienne que la dernière de la branche cible
+          # sera tout de même appliquée, mais c'est souvent le signe d'un rebase.
+          derniere="$(git ls-tree --name-only "$base" migrations/ 2>/dev/null | xargs -r -n1 basename | grep -E '^[0-9]{14}_' | sort | tail -n1 | cut -c1-14)"
+          for f in $nouvelles; do
+            if [ -n "$derniere" ] && [ "${f:0:14}" \< "$derniere" ]; then
+              echo "::warning file=migrations/${f}::Version plus ancienne que la dernière migration de ${BASE_REF} (${derniere}). Recréez-la avec « php migrate.php create » pour garder l'ordre."
+            fi
+          done
+
+          if [ -n "$touchees" ]; then
+            while read -r etat fichier; do
+              [ "$etat" = "D" ] && action="supprimée" || action="modifiée"
+              echo "::error file=${fichier}::Migration ${action} alors qu'elle existe déjà sur ${BASE_REF}. Annulez ce changement et créez une nouvelle migration (php migrate.php create …)."
+            done <<< "$touchees"
+            exit 1
+          fi
+
+      - name: Installation sur une base vide
+        id: neuve
+        env:
+          DB_NAME: ${{ env.BASE_NEUVE }}
+        run: |
+          php migrate.php up
+          echo "--- Second passage (ne doit rien faire) ---"
+          php migrate.php up | tee second-passage.txt
+          grep -q "aucune migration en attente" second-passage.txt
+          php migrate.php verify
+          php migrate.php status
+          php migrate.php schema > schema.sql
+
+      - name: Mise à jour depuis la branche cible
+        id: maj
+        if: github.event_name == 'pull_request' && steps.analyse.outcome == 'success'
+        env:
+          DB_NAME: ${{ env.BASE_MAJ }}
+          BASE_SHA: ${{ steps.analyse.outputs.base }}
+        run: |
+          avant="$RUNNER_TEMP/migrations-cible"
+          mkdir -p "$avant"
+          if git cat-file -e "${BASE_SHA}:migrations" 2>/dev/null; then
+            git archive "$BASE_SHA" migrations | tar -x -C "$avant"
+            echo "--- État de la branche cible ---"
+            php migrate.php up --dir="$avant/migrations"
+          else
+            echo "La branche cible n'a pas encore de migrations."
+          fi
+          echo "--- Migrations de la pull request ---"
+          php migrate.php up
+          php migrate.php verify
+          php migrate.php schema > schema-maj.sql
+          if ! diff -u schema.sql schema-maj.sql; then
+            echo "::error::Le schéma obtenu par mise à jour diffère de celui d'une installation neuve."
+            exit 1
+          fi
+
+      - name: Application avec les données de test
+        id: appli
+        env:
+          DB_NAME: ${{ env.BASE_NEUVE }}
+        run: |
+          mysql --default-character-set=utf8mb4 -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" < tests/donnees_test.sql
+          bash tests/smoke.sh
+
+      - name: Conserver le schéma obtenu
+        if: always() && hashFiles('schema.sql') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema
+          path: schema.sql
+
+      - name: Rapport
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          RESULTATS: ${{ toJSON(steps) }}
+          NOUVELLES: ${{ steps.analyse.outputs.nouvelles }}
+          TOUCHEES: ${{ steps.analyse.outputs.touchees }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marqueur = '<!-- savoirfaire-bot-migrations -->';
+            const pr = context.payload.pull_request;
+            const steps = JSON.parse(process.env.RESULTATS);
+            const icone = { success: '✅', failure: '❌', skipped: '⏭️', cancelled: '⏹️' };
+            const etapes = [
+              ['syntaxe', 'Syntaxe PHP'],
+              ['lint', 'Fichiers de migration (nommage, contenu)'],
+              ['analyse', 'Migrations existantes inchangées'],
+              ['neuve', 'Installation sur une base vide + second passage sans effet'],
+              ['maj', 'Mise à jour depuis la branche cible, schéma identique'],
+              ['appli', "Pages de l'application avec les données de test"],
+            ].filter(([id]) => pr || id !== 'analyse' && id !== 'maj');
+            const etat = id => (steps[id] && steps[id].outcome) || 'skipped';
+            const echec = etapes.some(([id]) => etat(id) === 'failure');
+
+            const nouvelles = (process.env.NOUVELLES || '').split('\n').filter(Boolean);
+            const touchees = (process.env.TOUCHEES || '').split('\n').filter(Boolean);
+            const lien = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            let corps = `${marqueur}\n## 🤖 Bot migrations ${echec ? '— ❌ à corriger' : '— ✅ tout est bon'}\n\n`;
+            if (pr) {
+              corps += nouvelles.length
+                ? `**${nouvelles.length} nouvelle(s) migration(s)** dans cette pull request :\n${nouvelles.map(f => `- \`${f}\``).join('\n')}\n\n`
+                : 'Aucune nouvelle migration dans cette pull request.\n\n';
+              if (touchees.length) {
+                corps += '**Migrations existantes touchées (interdit)** :\n'
+                  + touchees.map(l => `- \`${l.split(/\s+/)[1]}\` (${l.startsWith('D') ? 'supprimée' : 'modifiée'})`).join('\n')
+                  + '\n\nUne migration déjà fusionnée a peut-être été appliquée en production : annulez ce changement et créez plutôt une nouvelle migration avec `php migrate.php create <description>`.\n\n';
+              }
+            }
+            corps += '| Vérification | Résultat |\n| --- | --- |\n'
+              + etapes.map(([id, nom]) => `| ${nom} | ${icone[etat(id)] || etat(id)} |`).join('\n') + '\n\n';
+            if (fs.existsSync('schema.sql')) {
+              corps += `<details><summary>Schéma obtenu après migration</summary>\n\n\`\`\`sql\n${fs.readFileSync('schema.sql', 'utf8').trim()}\n\`\`\`\n</details>\n\n`;
+            }
+            corps += `[Détails de l'exécution](${lien})`;
+
+            await core.summary.addRaw(corps.replace(marqueur, '')).write();
+
+            // Commentaire dans la pull request : seulement si elle touche aux migrations
+            // ou si une vérification échoue (et jamais pour une PR venant d'un fork,
+            // dont le jeton n'a pas le droit d'écrire).
+            if (!pr || pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) return;
+            const commentaires = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number, per_page: 100,
+            });
+            const existant = commentaires.find(c => c.user.type === 'Bot' && c.body.includes(marqueur));
+            if (existant) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo, comment_id: existant.id, body: corps,
+              });
+            } else if (nouvelles.length || touchees.length || echec) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number, body: corps,
+              });
+            }
